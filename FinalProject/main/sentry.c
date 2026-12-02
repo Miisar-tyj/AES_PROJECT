@@ -15,7 +15,8 @@
  * Button 1 : show the DHT11 temperature / humidity on the OLED for 5 s
  * Button 2 : inject a fake high temperature (45 C for 8 s) -> RED + buzzer + simulated notification
  *
- * Notifications are only printed on the serial port as [NOTIFY-SIM] for now.
+ * Cloud hooks: sentry_notify() and the sentry_* setters/getters (see sentry.h) are used by
+ * app_main.c (RainMaker). Without the cloud, notifications are printed as [NOTIFY-SIM].
  */
 
 #include <stdio.h>
@@ -34,6 +35,7 @@
 #include "freertos/semphr.h"
 #include "freertos/timers.h"
 #include "freertos/event_groups.h"
+#include "sentry.h"
 
 /* ---------------------------------------------------------------- pins */
 #define OLED_SDA        8
@@ -42,10 +44,10 @@
 #define SERVO_GPIO      7
 #define BUZZER_GPIO     40
 #define TRIG_GPIO       15
-#define ECHO_GPIO       16       /* HC-SR04 echo is 5 V: use a voltage divider! */
+#define ECHO_GPIO       16      /* HC-SR04 echo is 5 V: use a voltage divider! */
 #define DHT_GPIO        10
-#define BTN1_GPIO       42      /* show temperature (yellow wire) */
-#define BTN2_GPIO       41      /* fake high temperature (black wire)*/
+#define BTN1_GPIO       42      /* show temperature */
+#define BTN2_GPIO       41      /* fake high temperature */
 #define LED_BLUE_GPIO   6
 #define LED_YELLOW_GPIO 5
 #define LED_RED_GPIO    4
@@ -53,8 +55,8 @@
 #define BUZZER_ON_LEVEL 1       /* active buzzer, 1 = on */
 
 /* ---------------------------------------------------------- parameters */
-#define WARN_CM         3000
-#define ALERT_CM        15
+#define DEFAULT_WARN_CM  30
+#define DEFAULT_ALERT_CM 15
 #define HYST_CM         3       /* leave a zone only when 3 cm past its edge */
 #define CRIT_MS         5000    /* time inside ALERT before CRITICAL */
 #define CLEAR_MS        10000   /* object gone this long -> back to SCANNING */
@@ -99,6 +101,10 @@ static volatile bool    g_temp_alarm = false;
 static volatile int     g_dist = NO_ECHO_CM, g_angle = 90;
 static volatile int     g_gone_s = -1;         /* seconds until reset, -1 = not counting */
 static volatile int     g_crit_s = -1;         /* seconds until CRITICAL, -1 = not counting */
+static volatile bool    g_armed = true;        /* from the app / voice */
+static volatile bool    g_mute = false;        /* buzzer mute from the app */
+static volatile int     g_warn_cm = DEFAULT_WARN_CM;
+static volatile int     g_alert_cm = DEFAULT_ALERT_CM;
 
 static struct {
     float   temp, hum, shown;
@@ -362,6 +368,7 @@ static void buzz_timer_cb(TimerHandle_t t)                 /* toggles every 2 s 
 
 static void buzzer_mode(int m)
 {
+    if (g_mute) m = 0;
     if (m == buzz_mode) return;
     buzz_mode = m;
     if (m == 1) {
@@ -402,8 +409,17 @@ static void scan_task(void *arg)
     int angle = 90, dir = 1;
     servo_set(angle);
     vTaskDelay(pdMS_TO_TICKS(600));
+    bool parked = false;
 
     for (;;) {
+        if (!g_armed) {                                    /* disarmed: park the servo, report nothing */
+            if (!parked) { angle = 90; servo_set(angle); parked = true; }
+            vTaskDelay(pdMS_TO_TICKS(200));
+            sample_t off = { 90, NO_ECHO_CM };
+            xQueueSend(sample_q, &off, 0);
+            continue;
+        }
+        parked = false;
         if (!g_hold) {
             angle += dir * SERVO_STEP_DEG;
             if (angle >= SERVO_MAX_DEG) { angle = SERVO_MAX_DEG; dir = -1; }
@@ -427,12 +443,21 @@ static void state_task(void *arg)
 
     for (;;) {
         xQueueReceive(sample_q, &s, portMAX_DELAY);
+        if (!g_armed) {                                    /* disarmed: back to idle */
+            level = LV_SCAN; gone_since = 0; alert_since = 0;
+            g_hold = false; g_level = LV_SCAN; g_gone_s = -1; g_crit_s = -1;
+            g_dist = NO_ECHO_CM; g_angle = s.angle;
+            xEventGroupSetBits(eg, EVT_REFRESH);
+            continue;
+        }
         int64_t now = esp_timer_get_time();
         int d = s.dist_cm;
 
         /* hysteresis: once in a zone, stay until 3 cm past its edge */
-        bool near30 = (level >= LV_WARN)  ? d < WARN_CM + HYST_CM  : d < WARN_CM;
-        bool near15 = (level >= LV_ALERT) ? d < ALERT_CM + HYST_CM : d < ALERT_CM;
+        int warn = g_warn_cm, alert = g_alert_cm;
+        if (alert >= warn) alert = warn - 1;               /* alert zone must be inside the warning zone */
+        bool near30 = (level >= LV_WARN)  ? d < warn + HYST_CM  : d < warn;
+        bool near15 = (level >= LV_ALERT) ? d < alert + HYST_CM : d < alert;
         level_t old = level;
 
         if (near30) {
@@ -463,9 +488,12 @@ static void state_task(void *arg)
 
         if (level != old) {
             printf("[STATE] level %d -> %d  (dist %d cm, angle %d)\n", old, level, d, s.angle);
-            if (level == LV_CRIT)
-                printf("[NOTIFY-SIM] Warning! Object at %d cm for %d s (angle %d)\n",
-                       d, CRIT_MS / 1000, s.angle);
+            if (level == LV_CRIT) {
+                char m[96];
+                snprintf(m, sizeof(m), "Warning! Intruder at %d cm, angle %d deg, for %d s",
+                         d, s.angle, CRIT_MS / 1000);
+                sentry_notify(m);
+            }
         }
         xEventGroupSetBits(eg, EVT_REFRESH);
     }
@@ -495,7 +523,11 @@ static void temp_task(void *arg)
 
         if (high != g_temp_alarm) {
             g_temp_alarm = high;
-            if (high) printf("[NOTIFY-SIM] Warning! High Temperature Detected: %.0fC\n", shown);
+            if (high) {
+                char m[96];
+                snprintf(m, sizeof(m), "Warning! High Temperature Detected: %.0fC", shown);
+                sentry_notify(m);
+            }
             else      printf("[TEMP] back to normal\n");
         }
         xEventGroupSetBits(eg, EVT_REFRESH);
@@ -553,7 +585,7 @@ static void output_task(void *arg)
         bool valid = D.valid, show = now < D.show_until;
         UNLOCK();
 
-        const char *title = ta ? "HIGH TEMP ALERT!" :
+        const char *title = ta ? "HIGH TEMP ALERT!" : !g_armed ? "SENTRY DISARMED" :
                             lv == LV_SCAN ? "SCANNING" : lv == LV_WARN ? "WARNING" :
                             lv == LV_ALERT ? "ALERT" : "CRITICAL!";
         oled_text(0, title);
@@ -562,11 +594,13 @@ static void output_task(void *arg)
         else                      snprintf(l, sizeof(l), "Dist:%dcm Ang:%d", g_dist, g_angle);
         oled_text(1, l);
 
-        if (lv != LV_SCAN && g_gone_s >= 0)
+        if (!g_armed)
+            snprintf(l, sizeof(l), "Servo parked");
+        else if (lv != LV_SCAN && g_gone_s >= 0)
             snprintf(l, sizeof(l), "Gone, reset in %ds", g_gone_s);
         else if (lv == LV_SCAN)  snprintf(l, sizeof(l), "No object close");
-        else if (lv == LV_WARN)  snprintf(l, sizeof(l), "Within 30cm");
-        else if (lv == LV_ALERT) snprintf(l, sizeof(l), "Within 15cm  %ds", g_crit_s < 0 ? 0 : g_crit_s);
+        else if (lv == LV_WARN)  snprintf(l, sizeof(l), "Within %dcm", g_warn_cm);
+        else if (lv == LV_ALERT) snprintf(l, sizeof(l), "Within %dcm %ds", g_alert_cm, g_crit_s < 0 ? 0 : g_crit_s);
         else                     snprintf(l, sizeof(l), "Notification sent");
         oled_text(2, l);
 
@@ -579,7 +613,7 @@ static void output_task(void *arg)
 }
 
 /* ------------------------------------------------------------ main */
-void app_main(void)
+void sentry_start(void)
 {
     /* outputs */
     const int outs[] = { BUZZER_GPIO, LED_BLUE_GPIO, LED_YELLOW_GPIO, LED_RED_GPIO, TRIG_GPIO };
@@ -609,7 +643,8 @@ void app_main(void)
     xTaskCreatePinnedToCore(temp_task, "temp", 4096, NULL, 3, &temp_handle, CORE_B);
 
     /* interrupts last, so the task handles above already exist */
-    ESP_ERROR_CHECK(gpio_install_isr_service(0));
+    esp_err_t isr_err = gpio_install_isr_service(0);     /* the RainMaker button driver may have installed it */
+    if (isr_err != ESP_OK && isr_err != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(isr_err);
 
     gpio_config_t echo = { .pin_bit_mask = 1ULL << ECHO_GPIO, .mode = GPIO_MODE_INPUT,
                            .intr_type = GPIO_INTR_ANYEDGE };
@@ -623,5 +658,36 @@ void app_main(void)
     ESP_ERROR_CHECK(gpio_isr_handler_add(BTN1_GPIO, btn_isr, (void *)0));
     ESP_ERROR_CHECK(gpio_isr_handler_add(BTN2_GPIO, btn_isr, (void *)1));
 
-    printf("Sentry offline build ready\n");
+    printf("Sentry started\n");
 }
+
+/* ------------------------------------------------------------ cloud interface (see sentry.h) */
+__attribute__((weak)) void sentry_notify(const char *msg)
+{
+    printf("[NOTIFY-SIM] %s\n", msg);
+}
+
+void sentry_get_status(sentry_status_t *st)
+{
+    st->level = (int)g_level;
+    st->dist = g_dist;
+    st->angle = g_angle;
+    st->armed = g_armed;
+    st->temp_alarm = g_temp_alarm;
+    LOCK();
+    st->temp = D.shown;
+    st->temp_valid = D.valid || (esp_timer_get_time() < D.fake_until);
+    UNLOCK();
+}
+
+void sentry_set_armed(bool armed)
+{
+    if (g_armed == armed) return;
+    g_armed = armed;
+    printf("[CLOUD] sentry %s\n", armed ? "ARMED" : "DISARMED");
+    if (eg) xEventGroupSetBits(eg, EVT_REFRESH);
+}
+
+void sentry_set_mute(bool mute)  { g_mute = mute;   printf("[CLOUD] mute %d\n", mute); }
+void sentry_set_warn_cm(int cm)  { g_warn_cm = cm;  printf("[CLOUD] warning distance %d cm\n", cm); }
+void sentry_set_alert_cm(int cm) { g_alert_cm = cm; printf("[CLOUD] alert distance %d cm\n", cm); }
