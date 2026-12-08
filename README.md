@@ -1,4 +1,4 @@
-#🛡️ Sentry – Smart Home Surveillance System
+###🛡️ Sentry – Smart Home Surveillance System
 A smart home surveillance and environmental monitoring system using ESP32-S3 and ESP RainMaker. This project uses an ultrasonic sensor to detect nearby objects and a DHT11 sensor to monitor temperature and humidity. It provides real-time monitoring, intrusion alerts, and remote control through the ESP RainMaker mobile app.
 
 ---
