@@ -1,0 +1,11 @@
+{
+    "idf.currentSetup": "C:\\esp\\v6.1\\esp-idf",
+    "idf.flashType": "UART",
+    "idf.port": "COM4",
+    "clangd.path": "C:\\Espressif\\tools\\esp-clangd\\esp-21.1.3_20260408\\esp-clangd\\bin\\clangd.exe",
+    "clangd.arguments": [
+      "--background-index",
+      "--query-driver=**",
+      "--compile-commands-dir=c:\\Users\\Yijian\\Desktop\\AES\\AES_PROJECT\\FinalProject\\build"
+    ]
+}

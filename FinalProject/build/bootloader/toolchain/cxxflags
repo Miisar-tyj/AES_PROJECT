@@ -1,0 +1,6 @@
+"-specs=C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/bootloader/specs/picolibc.specs"
+-mlongcalls
+-fno-builtin-memcpy
+-fno-builtin-memset
+-fno-builtin-bzero
+-fno-rtti

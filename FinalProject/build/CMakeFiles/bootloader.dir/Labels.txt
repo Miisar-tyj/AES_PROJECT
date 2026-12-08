@@ -1,0 +1,13 @@
+# Target labels
+ bootloader
+# Source files and their labels
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/CMakeFiles/bootloader
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/CMakeFiles/bootloader.rule
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/CMakeFiles/bootloader-complete.rule
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/bootloader-prefix/src/bootloader-stamp/bootloader-build.rule
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/bootloader-prefix/src/bootloader-stamp/bootloader-configure.rule
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/bootloader-prefix/src/bootloader-stamp/bootloader-download.rule
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/bootloader-prefix/src/bootloader-stamp/bootloader-install.rule
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/bootloader-prefix/src/bootloader-stamp/bootloader-mkdir.rule
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/bootloader-prefix/src/bootloader-stamp/bootloader-patch.rule
+C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/bootloader-prefix/src/bootloader-stamp/bootloader-update.rule

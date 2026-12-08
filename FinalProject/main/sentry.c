@@ -37,6 +37,8 @@
 #include "freertos/event_groups.h"
 #include "sentry.h"
 
+
+#define SENTRY_VERSION "1.1"    
 /* ---------------------------------------------------------------- pins */
 #define OLED_SDA        8
 #define OLED_SCL        9
@@ -48,9 +50,9 @@
 #define DHT_GPIO        10
 #define BTN1_GPIO       42      /* show temperature */
 #define BTN2_GPIO       41      /* fake high temperature */
-#define LED_BLUE_GPIO   6
+#define LED_BLUE_GPIO   6       
 #define LED_YELLOW_GPIO 5
-#define LED_RED_GPIO    4
+#define LED_RED_GPIO    4       
 #define LED_ON_LEVEL    1       /* 1 = active high */
 #define BUZZER_ON_LEVEL 1       /* active buzzer, 1 = on */
 
@@ -607,7 +609,7 @@ static void output_task(void *arg)
         if (ta)                  snprintf(l, sizeof(l), "Temp:%.0fC HIGH!", shown);
         else if (show && valid)  snprintf(l, sizeof(l), "T:%.1fC H:%.0f%%", t, h);
         else if (show)           snprintf(l, sizeof(l), "No temp reading");
-        else                     l[0] = 0;
+        else                     snprintf(l, sizeof(l), "FW v" SENTRY_VERSION);
         oled_text(3, l);
     }
 }

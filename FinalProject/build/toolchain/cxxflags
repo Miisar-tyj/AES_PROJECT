@@ -1,0 +1,6 @@
+-mlongcalls
+-fno-builtin-memcpy
+-fno-builtin-memset
+-fno-builtin-bzero
+"-specs=C:/Users/Yijian/Desktop/AES/ESPRAINMAKER/esp-rainmaker/examples/sentry/build/specs/picolibc.specs"
+-fno-rtti

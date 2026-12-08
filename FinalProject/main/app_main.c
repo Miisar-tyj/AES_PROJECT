@@ -11,6 +11,7 @@
  */
 
 #include <string.h>
+#include <math.h>
 #include <inttypes.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -40,7 +41,11 @@ static const char *TAG = "app_main";
 
 #define NOTIFY_MSG_LEN      96
 #define NOTIFY_COOLDOWN_US  (30LL * 1000000)   /* at most one push per 30 s */
-#define REPORT_PERIOD_US    (5LL * 1000000)    /* RainMaker MQTT budget is about 1 message / 5 s */
+/* RainMaker MQTT budget: every publish costs 1 unit, +1 unit is added every 5 s (starts at 100).
+ * So all reporting together must average well below 1 message per 5 s. */
+#define REPORT_PERIOD_US    (15LL * 1000000)   /* periodic status message */
+#define MIN_GAP_US          (5LL * 1000000)    /* never report more often than this */
+#define TEMP_PERIOD_US      (60LL * 1000000)   /* temperature costs 2 messages (time series) */
 
 esp_rmaker_device_t *switch_device;            /* name kept: app_driver.c may refer to it */
 static esp_rmaker_param_t *power_param;        /* Armed */
@@ -88,7 +93,8 @@ static void cloud_task(void *arg)
     static const char *level_names[] = { "Clear", "Warning", "Alert", "Critical" };
     char msg[NOTIFY_MSG_LEN];
     int64_t last_notify = -NOTIFY_COOLDOWN_US;     /* first push is always allowed */
-    int64_t last_report = 0;
+    int64_t last_report = 0, last_any = 0, last_temp_t = -TEMP_PERIOD_US;
+    float last_temp = -1000.0f;
     int last_level = -1;
     bool last_ta = false;
 
@@ -112,23 +118,28 @@ static void cloud_task(void *arg)
         sentry_status_t st;
         sentry_get_status(&st);
 
-        /* report the alert level as soon as it changes */
-        if (st.level != last_level || st.temp_alarm != last_ta) {
-            const char *txt = st.temp_alarm ? "High Temperature" : level_names[st.level];
-            esp_rmaker_param_update_and_report(p_level, esp_rmaker_str(txt));
-            last_level = st.level;
-            last_ta = st.temp_alarm;
-        }
-
-        /* everything else at most every 5 s, to stay inside the MQTT message budget */
+        /* Everything goes out in ONE message: params are only updated here, then reported together. */
         int64_t now = esp_timer_get_time();
-        if (now - last_report >= REPORT_PERIOD_US) {
-            last_report = now;
-            esp_rmaker_param_update_and_report(p_dist, esp_rmaker_int(st.dist));
-            esp_rmaker_param_update_and_report(p_angle, esp_rmaker_int(st.angle));
-            if (st.temp_valid) {
-                esp_rmaker_param_update_and_report(p_temp, esp_rmaker_float(st.temp));
+        bool level_changed = (st.level != last_level || st.temp_alarm != last_ta);
+        bool periodic = (now - last_report) >= REPORT_PERIOD_US;
+
+        if ((level_changed || periodic) && (now - last_any) >= MIN_GAP_US) {
+            if (level_changed) {
+                const char *txt = st.temp_alarm ? "High Temperature" : level_names[st.level];
+                esp_rmaker_param_update(p_level, esp_rmaker_str(txt));
+                last_level = st.level;
+                last_ta = st.temp_alarm;
             }
+            esp_rmaker_param_update(p_dist, esp_rmaker_int(st.dist));
+            esp_rmaker_param_update(p_angle, esp_rmaker_int(st.angle));
+            if (st.temp_valid && (fabsf(st.temp - last_temp) >= 1.0f || (now - last_temp_t) >= TEMP_PERIOD_US)) {
+                esp_rmaker_param_update(p_temp, esp_rmaker_float(st.temp));
+                last_temp = st.temp;
+                last_temp_t = now;
+            }
+            esp_rmaker_report_updated_params();      /* one publish for everything updated above */
+            last_any = now;
+            if (periodic) last_report = now;
         }
     }
 }
